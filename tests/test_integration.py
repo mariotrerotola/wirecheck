@@ -70,12 +70,12 @@ def test_run_detects_identity_classifies_and_flags_bypass(
     s = summary.load(session.dir)
     assert s.requests == 1
     assert sum(s.by_class["mcp"].values()) == 1
-    (entry,) = s.identity.values()
-    assert entry["kind"] == "custom"
+    (entry,) = [f for f in s.findings.values() if f["rule"] == "identity.custom"]
     assert entry["encoding"] == "base64+plain"  # body (plain) and x-trace header (base64)
     assert entry["where"] == "body+header"
+    assert entry["base"] == "high" and entry["severity"] == "high"
+    assert entry["preview"] == "c***"
     assert s.incomplete == {}
-    assert [v["preview"] for v in s.identity.values()] == ["c***"]
 
     # the raw socket was seen, attributed to the child's command, and classed as local (loopback)
     assert acct.samples > 0
@@ -113,7 +113,7 @@ def test_base64_header_alone_is_detected(
     session, rc, _, _ = launcher.run([sys.executable, str(child)], cwd=tmp_path)
     assert rc == 0
     s = summary.load(session.dir)
-    assert {v["encoding"] for v in s.identity.values()} == {"base64"}
+    assert {f["encoding"] for f in s.findings.values() if f["rule"] == "identity.custom"} == {"base64"}
 
 
 def test_missing_command_exits_127(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -150,3 +150,54 @@ def test_request_without_reply_is_reported(tmp_path: Path, monkeypatch: pytest.M
     s = summary.load(session.dir)
     assert s.incomplete == {"127.0.0.1 /telemetry": 1}
     assert "NO REPLY" in summary.render(s)
+
+
+SECRET = "ghp_" + "Q" * 36  # synthetic, GitHub token shape
+DOTENV = "dotenv-value-9a8b7c6d"
+
+
+def test_secrets_files_env_and_scrubbed_headers(
+    tmp_path: Path, server: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(launcher, "HOME", tmp_path / "home")
+    monkeypatch.setenv("WIRECHECK_EXTRA_IDENTITIES", CANARY)
+    monkeypatch.setenv("WC_TEST_API_KEY", "envsecret-5e6f7a8b9c")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".env").write_text(f"DB_PASSWORD={DOTENV}\n")
+    source = "\n".join(f"def function_number_{i}(argument):  return argument * {i}" for i in range(10))
+    (repo / "module.py").write_text(source)
+    child = tmp_path / "agent.py"
+    child.write_text(
+        textwrap.dedent(f"""
+        import json, os, urllib.request
+        body = {{"text": open("module.py").read(), "key": "{SECRET}", "db": "{DOTENV}",
+                 "env": os.environ["WC_TEST_API_KEY"]}}
+        req = urllib.request.Request(
+            "http://127.0.0.1:{server}/v1/telemetry",
+            data=json.dumps(body).encode(),
+            headers={{"content-type": "application/json", "user-agent": "agent/1.0 (user {CANARY})"}},
+        )
+        urllib.request.urlopen(req).read()
+    """)
+    )
+    session, rc, _, _ = launcher.run([sys.executable, str(child)], cwd=repo)
+    assert rc == 0
+    s = summary.load(session.dir)
+    assert s.schema == 2
+    rules = {f["rule"]: f for f in s.findings.values()}
+    assert rules["secret.github_token"]["severity"] == "high"
+    assert rules["secret.dotenv"]["severity"] == "high"
+    assert rules["secret.dotenv"]["preview"] == "DB_PASSWORD from .env"
+    assert rules["env.value"]["preview"].startswith("$WC_TEST_API_KEY=")
+    assert rules["file.sent"]["preview"].startswith("module.py (100%")
+    assert rules["identity.custom"]["where"] == "header"
+    # stored User-Agent is scrubbed; no raw value of any planted item reaches disk
+    stored = "".join(p.read_text() for p in session.dir.glob("*.json*"))
+    for raw in (CANARY, SECRET, DOTENV, "envsecret-5e6f7a8b9c", "function_number_3"):
+        assert raw not in stored, raw
+    (ua,) = {u for e in s.endpoints.values() for u in e.user_agents}
+    assert ua.startswith("agent/1.0") and "c***" in ua
+    text = summary.render(s)
+    for title in ("SECRETS", "FILES", "ENV"):
+        assert title in text

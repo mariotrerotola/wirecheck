@@ -26,9 +26,10 @@ MIN_LEN = 4
 
 @dataclass(frozen=True)
 class Identity:
-    kind: str  # account_email | git_email | git_name | os_user | hostname
+    kind: str  # account_email | git_email | git_name | os_user | hostname (or a detector rule)
     value: str
     severity: str
+    label: str = ""  # shown instead of the masked value when set
 
     @property
     def sha256(self) -> str:
@@ -116,6 +117,12 @@ def find(identities: list[Identity], blob: bytes) -> list[Match]:
                 label = enc.split("_")[0] if is_b64 else enc
                 if all(not (m.kind == ident.kind and m.encoding == label) for m in out):
                     out.append(
-                        Match(ident.kind, ident.severity, label, ident.sha256, mask_value(ident.value))
+                        Match(
+                            ident.kind,
+                            ident.severity,
+                            label,
+                            ident.sha256,
+                            ident.label or mask_value(ident.value),
+                        )
                     )
     return out

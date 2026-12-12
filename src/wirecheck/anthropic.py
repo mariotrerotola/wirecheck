@@ -6,6 +6,7 @@ API's own usage report (measured). Splitting tokens across parts would be an est
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from typing import Any
@@ -25,10 +26,16 @@ class MessagesCall:
     message_bytes: list[tuple[str, int]] = field(default_factory=list)  # (role, bytes) per message
     input_tokens: int | None = None  # uncached + cache read + cache write, as reported by the API
     output_tokens: int | None = None
+    system_sha256: str = ""  # changes with dynamic content (date, cwd, git status), so informative only
+    tools_sha256: str = ""
 
 
 def _size(x: Any) -> int:
     return len(json.dumps(x, ensure_ascii=False).encode()) if x is not None else 0
+
+
+def _digest(x: Any) -> str:
+    return hashlib.sha256(json.dumps(x, sort_keys=True).encode()).hexdigest()[:16] if x else ""
 
 
 def decode_request(body: bytes) -> MessagesCall | None:
@@ -46,6 +53,8 @@ def decode_request(body: bytes) -> MessagesCall | None:
     tools = req.get("tools") or []
     call.tools_bytes = _size(tools)
     call.tool_names = [str(t.get("name", "?")) for t in tools if isinstance(t, dict)]
+    call.system_sha256 = _digest(req.get("system"))
+    call.tools_sha256 = _digest(tools)
     roles = [m.get("role") if isinstance(m, dict) else None for m in msgs]
     last_user = max((i for i, r in enumerate(roles) if r == "user"), default=-1)
     for i, (role, size) in enumerate(call.message_bytes):
