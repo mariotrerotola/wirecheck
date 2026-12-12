@@ -7,6 +7,7 @@ appear in one outbound body. Git-ignored files such as `.env` are indexed too: t
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -108,10 +109,16 @@ def _texts(blob: bytes) -> list[str]:
         return [text, text.replace("\\n", "\n")]
     out: list[str] = []
     stack = [doc]
+    nested = 0
     while stack:
         x = stack.pop()
         if isinstance(x, str):
             out.append(x)
+            # tool output is often JSON inside a JSON string ({"output": "line\\nline"}): decode it too
+            if nested < 1000 and len(x) > 2 and x[0] in "{[" and x[-1] in "}]":
+                nested += 1
+                with contextlib.suppress(ValueError, RecursionError):
+                    stack.append(json.loads(x))
         elif isinstance(x, dict):
             stack.extend(x.values())
         elif isinstance(x, list):

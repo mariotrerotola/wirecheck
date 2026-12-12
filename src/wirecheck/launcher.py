@@ -229,7 +229,24 @@ def _claude_access_token() -> str | None:
     return token if isinstance(token, str) else None
 
 
-def run_strict(cmd: list[str], cwd: Path | None = None) -> tuple[Session, int]:
+AGENT_BUILD_ARG = {"claude": "CLAUDE_CODE_VERSION", "codex": "CODEX_VERSION"}
+
+
+def installed_version(tool: str) -> str | None:
+    """The version of the agent installed here (`claude --version`, `codex --version`), if any."""
+    import re
+
+    try:
+        out = subprocess.run([tool, "--version"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"\b(\d+\.\d+\.\d+[0-9A-Za-z.\-]*)", out)
+    return m.group(1) if m else None
+
+
+def run_strict(
+    cmd: list[str], cwd: Path | None = None, agent_version: str | None = None
+) -> tuple[Session, int]:
     """Strict mode: the agent runs in a container whose only route out is the proxy (see strict.py)."""
     import tempfile
 
@@ -238,6 +255,10 @@ def run_strict(cmd: list[str], cwd: Path | None = None) -> tuple[Session, int]:
 
     cwd = cwd or Path.cwd()
     session = new_session()
+    # Off-switches set in our environment are forwarded into the container (names in argv, values in the
+    # environment of `docker create`), and only those are recorded. Codex config keys are not: the
+    # container's Codex has no config.toml of yours.
+    forwarded = [c for c in controls() if not c.startswith("codex:")]
     (session.dir / "meta.json").write_text(
         json.dumps(
             {
@@ -245,11 +266,11 @@ def run_strict(cmd: list[str], cwd: Path | None = None) -> tuple[Session, int]:
                 "argc": len(cmd),
                 "mode": "strict",
                 "started": time.time(),
-                "controls": controls(),
+                "controls": forwarded,
             }
         )
     )
-    credentials: dict[str, str] = {}
+    credentials: dict[str, str] = {name: os.environ[name] for name in forwarded}
     files: dict[str, Path] = {}
     tool = Path(cmd[0]).name
     if (
@@ -266,6 +287,11 @@ def run_strict(cmd: list[str], cwd: Path | None = None) -> tuple[Session, int]:
     codex_auth = Path.home() / ".codex" / "auth.json"
     if tool == "codex" and codex_auth.exists():
         files[CODEX_AUTH_IN_CONTAINER] = codex_auth
+    versions: dict[str, str] = {}
+    if tool in AGENT_BUILD_ARG:
+        v = agent_version or installed_version(cmd[0])
+        if v:
+            versions[AGENT_BUILD_ARG[tool]] = v
     t0 = time.time()
     with tempfile.TemporaryDirectory(prefix="wirecheck-id-") as td:
         ident_file = Path(td) / "identities.json"
@@ -274,7 +300,13 @@ def run_strict(cmd: list[str], cwd: Path | None = None) -> tuple[Session, int]:
             json.dumps([{"kind": i.kind, "value": i.value, "severity": i.severity} for i in gather(cwd=cwd)])
         )
         rc = strict.run(
-            cmd, session.dir, workdir=cwd, credentials=credentials, files=files, identities_file=ident_file
+            cmd,
+            session.dir,
+            workdir=cwd,
+            credentials=credentials,
+            files=files,
+            identities_file=ident_file,
+            versions=versions,
         )
     (session.dir / "accounting.json").write_text(
         json.dumps({"available": False, "mode": "strict", "elapsed": time.time() - t0, "exit_code": rc})

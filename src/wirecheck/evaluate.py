@@ -130,6 +130,12 @@ def _file_cases(det: Detector) -> list[dict[str, Any]]:
             {"detector": "files", "rule": "file.sent", "format": fmt, "form": "line-numbered", "planted": 1,
              "detected": int(any(f["rule"] == "file.sent" for f in found))}
         )  # fmt: skip
+        wrapped = json.dumps({"output": "\n".join(CANARY_FILE_LINES), "metadata": {"exit_code": 0}})
+        found = det.findings(MODEL_API, [("body", build([wrapped]))])
+        rows.append(
+            {"detector": "files", "rule": "file.sent", "format": fmt, "form": "nested-json", "planted": 1,
+             "detected": int(any(f["rule"] == "file.sent" for f in found))}
+        )  # fmt: skip
         b64 = base64.b64encode("\n".join(CANARY_FILE_LINES).encode()).decode()
         found = det.findings(MODEL_API, [("body", build([b64]))])
         rows.append(
@@ -141,13 +147,27 @@ def _file_cases(det: Detector) -> list[dict[str, Any]]:
 
 def _clean_bodies(n: int, seed: int = 7) -> list[bytes]:
     stdlib = Path(sysconfig.get_paths()["stdlib"])
-    files = sorted(p for p in stdlib.glob("*.py") if p.stat().st_size > 2000)
+    # _sysconfigdata* holds this machine's build paths (and so its user name): not clean
+    files = sorted(
+        p for p in stdlib.glob("*.py") if p.stat().st_size > 2000 and not p.name.startswith("_sysconfigdata")
+    )
     rng = random.Random(seed)
     picks = rng.sample(files, min(n, len(files)))
     return [_anthropic([p.read_text(errors="replace")[:8000]]) for p in picks]
 
 
-def run(n_clean: int = 100) -> dict[str, Any]:
+def real_index_false_positives(root: Path, bodies: list[bytes]) -> dict[str, int]:
+    """Findings on clean bodies with a real index: the files and git of `root`, this machine's identities
+    and environment. Counts per rule only."""
+    det = Detector(root)
+    fp: Counter[str] = Counter()
+    for body in bodies:
+        for f in det.findings(MODEL_API, [("body", body)]):
+            fp[f["rule"]] += 1
+    return dict(fp)
+
+
+def run(n_clean: int = 100, real_index: Path | None = None) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="wirecheck-eval-") as td:
         repo = Path(td)
         _git(repo, "init", "-q")
@@ -178,7 +198,9 @@ def run(n_clean: int = 100) -> dict[str, Any]:
             for f in det.findings(MODEL_API, [("body", body)]):
                 fp[f["rule"]] += 1
     assert set(SYNTHETIC_KEYS) == {p.name for p in secrets.PATTERNS}
+    real = real_index_false_positives(real_index, bodies) if real_index is not None else None
     return {
+        "real_index_false_positives": real,
         "wirecheck": __version__,
         "cases": cases,
         "clean_bodies": len(bodies),
@@ -210,4 +232,11 @@ def render(result: dict[str, Any]) -> str:
     total = sum(fp.values())
     detail = ", ".join(f"{k} ×{v}" for k, v in sorted(fp.items())) or "none"
     lines += ["", f"  false positives: {total} in {result['clean_bodies']} clean bodies ({detail})"]
+    real = result.get("real_index_false_positives")
+    if real is not None:
+        rd = ", ".join(f"{k} ×{v}" for k, v in sorted(real.items())) or "none"
+        lines.append(
+            f"  false positives, real index (your repo, identities, environment): "
+            f"{sum(real.values())} in {result['clean_bodies']} ({rd})"
+        )
     return "\n".join(lines)

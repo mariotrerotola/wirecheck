@@ -385,6 +385,21 @@ def render_html(data: dict[str, Any]) -> str:
         ]
         parts.append(_section("NO REPLY", _list(rows)))
     parts.append(_bypass(data))
+    net = data.get("network") or {}
+    if net:
+        rows = [
+            f"DNS: {len(net.get('dns') or [])} name(s) resolved; "
+            f"{_int(net.get('tcp_connections'))} TCP connection(s)"
+        ]
+        rows += [f"resolved, no HTTP request seen: {_e(n)}" for n in (net.get("resolved_no_http") or [])[:6]]
+        rows += [f"UDP (not DNS) → {_e(k)} ×{_int(v)}" for k, v in sorted((net.get("udp") or {}).items())[:6]]
+        rows += [
+            f"TCP, not port 443 → {_e(k)} ×{_int(v)}"
+            for k, v in sorted((net.get("tcp_non_443") or {}).items())[:6]
+        ]
+        if len(rows) == 1:
+            rows.append("no UDP besides DNS, no TCP outside port 443, every resolved name had HTTP traffic")
+        parts.append(_section("NETWORK", _list(rows)))
     local = data.get("local") or []
     if local:
         rows = [f"{len(local)} loopback connection(s) not via the proxy (local services)"]

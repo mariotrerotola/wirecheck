@@ -78,3 +78,28 @@ The detectors were then run on real traffic: Claude Code 2.1.314 (quick and stri
 
 Unchanged from run 1 for every row, plus files `line-numbered` 2/2 (1.00). False positives: 0 in 100.
 Decision unchanged.
+
+## False positives against a real index (written before run 3)
+
+The clean-body count above is weak: the canaries and the synthetic file cannot occur in standard-library
+source, so only the secret patterns could have fired. Run 3 indexes a real side instead: this repository
+(its files, git history, `.env` if any), the real identities of the machine, and the real environment, and
+sends the same 100 standard-library bodies, which contain none of them.
+
+Prediction: 0–2 findings in 100 bodies; if any, from the file detector (common source lines) or the
+environment detector (short distinctive values).
+Decision rule: > 1 finding per 100 bodies → the responsible detector is fixed before release, or ships
+disabled with its number. Only rule names and counts are recorded, never values.
+
+## Results, run 3 (2026-12-12)
+
+- First attempt: 1 finding in 100, `identity.os_user`, plain, in `_sysconfigdata__darwin_darwin.py`. That
+  module holds the build paths of this Python installation, so it really contains the OS user name: a true
+  positive, and a body that was not clean. `_sysconfigdata*` is now excluded from the clean set.
+- Result: **0 in 100** against the real index (this repository, this machine's identities and environment);
+  0 in 100 against the canary index. Prediction held; decision rule not triggered.
+
+Also added since run 2, as synthetic forms: files `nested-json` (a tool's output as JSON inside a JSON
+string), 2/2. This form was **not** observed in real traffic: it was added while chasing a Codex strict-mode
+miss whose actual cause was Codex's own sandbox refusing to run commands inside the container (no file was
+read; wirecheck's "none detected" was correct).

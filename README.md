@@ -19,10 +19,10 @@ wirecheck · claude-code 2.1.314 · quick mode · 62 requests · 6 hosts · 9.1s
   TELEMETRY  api.anthropic.com /api/event_logging/v2/batch ×4
              http-intake.logs.us5.datadoghq.com /api/v2/logs ×1
   MCP        44 calls to 3 hosts: …
-  BYPASS     node (pid 23551) → 216.150.1.193:443
+  BYPASS     node (pid 23551) → 203.0.113.7:443
              content not visible in quick mode; rerun with --strict
 ```
-*(a real run on macOS, shortened; masked values and MCP host names replaced)*
+*(a real run on macOS, shortened; masked values, MCP host names and the bypass address replaced)*
 
 ## Commands
 
@@ -81,6 +81,13 @@ in (the agent's edits are discarded); credentials enter as environment values of
 in a command line; Claude Code's access token is read from the macOS keychain, Codex's `auth.json` is copied
 at mode 0600. The proxy sees your working directory read-only, so file, `.env` and git detection work.
 
+What strict mode measures: the **same agent version you have installed** (detected with `--version`;
+override with `--agent-version X.Y.Z`), in a **clean configuration**: none of your MCP servers, settings or
+`CLAUDE.md` files outside the working directory. Off-switch environment variables you set (such as
+`DISABLE_TELEMETRY`) are forwarded and recorded; Codex's `config.toml` is not copied. Codex's own sandbox
+cannot run commands inside the container: pass `--sandbox danger-full-access` to `codex exec` (the container
+is the sandbox).
+
 ## Checking against the documentation
 
 `wirecheck check` compares a run with a manifest of what the vendor's documentation declares
@@ -93,9 +100,14 @@ including the documented off-switches. Verdicts:
   categories, not endpoints, so this is not called a violation.
 - **YOUR CONFIG**: MCP servers, their OAuth discovery and package fetches, which your configuration causes.
 
-The exit code is 1 when there is a violation, so `check` can run in CI. Example, Claude Code 2.1.314 with
-`DISABLE_TELEMETRY=1`: telemetry, Datadog and feature-flag traffic disappear; `check` reports no
-violations and four undocumented `api.anthropic.com` endpoints.
+The exit code is 1 when there is a violation, so `check` can run in CI. Example, one run of Claude Code
+2.1.314 with `DISABLE_TELEMETRY=1` (quick mode, and again in strict mode): telemetry, Datadog and
+feature-flag traffic disappeared; `check` reported no violations and four undocumented `api.anthropic.com`
+endpoints.
+
+The Claude Code manifest is taken from its data-usage and environment-variable pages. The Codex off-switch
+keys (`analytics.enabled`, `otel.metrics_exporter`) come from a summary of its configuration reference and
+have **not** been exercised yet: treat Codex `SHOULD BE OFF` verdicts as unverified.
 
 ## How good are the detectors?
 
@@ -107,9 +119,10 @@ before the first run: [docs/EVAL.md](docs/EVAL.md).
 |---|---|---|
 | identity, `.env`, env, git | plain, URL-encoded, base64: recall 1.00 | value split across two messages; `\/`-escaped JSON (git remote) |
 | secret patterns | plain: 1.00 | base64, URL-encoded, split |
-| files | whole, ≥ 50% of lines, line-numbered: 1.00 | 20% of lines (below the threshold, by design), base64 |
+| files | whole, ≥ 50% of lines, line-numbered, JSON inside a JSON string: 1.00 | 20% of lines (below the threshold, by design), base64 |
 
-False positives: 0 in 100 clean bodies (Python standard-library source).
+False positives: 0 in 100 clean bodies (Python standard-library source), both against the canary index and
+against a real one (`wirecheck eval --real-index .`: your repository, identities and environment).
 
 One gap was found in real traffic, not by the synthetic set: Claude Code sends files it reads with line
 numbers, which the first version missed. It is fixed, and the form is now part of `eval`.
@@ -127,7 +140,7 @@ It cannot see what happens on the vendor's servers.
 ## Status
 
 Version 0.0.1. Tested on macOS (Docker Desktop for strict mode) with Claude Code 2.1.314 and Codex CLI
-0.177.1, both non-interactive (`claude -p`, `codex exec`). Not yet tested: interactive sessions (the terminal
+0.177.1, both non-interactive (`claude -p`, `codex exec`), each in quick and strict mode. Not yet tested: interactive sessions (the terminal
 is handed to the agent), native Linux, Windows. `codex exec` waits for standard input when it is not a
 terminal: pass `</dev/null` when scripting.
 

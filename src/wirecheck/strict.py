@@ -192,16 +192,25 @@ def _image_inputs(kind: str) -> dict[str, Path]:
     return inputs
 
 
-def image_tag(kind: str) -> str:
+VERSION_RE = re.compile(r"[0-9][0-9A-Za-z.\-+]{0,40}")
+
+
+def image_tag(kind: str, build_args: dict[str, str] | None = None) -> str:
     h = hashlib.sha256()
     for rel, src in sorted(_image_inputs(kind).items()):
         h.update(rel.encode() + b"\0" + src.read_bytes() + b"\0")
+    for k, v in sorted((build_args or {}).items()):
+        h.update(f"{k}={v}".encode() + b"\0")
     return f"{IMAGE_REPO}-{kind}:{h.hexdigest()[:16]}"
 
 
-def ensure_image(kind: str) -> str:
-    """Reuse the image whose tag matches the current sources, or build it."""
-    tag = image_tag(kind)
+def ensure_image(kind: str, build_args: dict[str, str] | None = None) -> str:
+    """Reuse the image whose tag matches the current sources and build arguments, or build it."""
+    build_args = build_args or {}
+    for k, v in build_args.items():
+        if not VERSION_RE.fullmatch(v):
+            raise StrictError(f"invalid version for {k}: {v!r}")
+    tag = image_tag(kind, build_args)
     if _docker(["image", "inspect", tag], check=False).returncode == 0:
         return tag
     print(f"wirecheck: building strict-mode {kind} image {tag} (once per version)", file=sys.stderr)
@@ -211,7 +220,15 @@ def ensure_image(kind: str) -> str:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
         proc = _docker(
-            ["build", "--label", f"{LABEL}=image", "-t", tag, ctx],
+            [
+                "build",
+                "--label",
+                f"{LABEL}=image",
+                *[a for k, v in sorted(build_args.items()) for a in ("--build-arg", f"{k}={v}")],
+                "-t",
+                tag,
+                ctx,
+            ],
             capture=True,
             check=False,
             timeout=1800,
@@ -356,6 +373,7 @@ def run(
     credentials: dict[str, str],
     files: dict[str, Path],
     identities_file: Path | None,
+    versions: dict[str, str] | None = None,
 ) -> int:
     """Run `cmd` in strict mode and return its exit code. Events go to session_dir/events.jsonl
     (capture_addon) and session_dir/flows.jsonl (every tunnelled connection and DNS query); the proxy
@@ -367,7 +385,7 @@ def run(
         raise StrictError(f"identities file not found: {identities_file}")
     check_docker()
     proxy_image = ensure_image("proxy")
-    tool_image = ensure_image("tool")
+    tool_image = ensure_image("tool", versions)
     session_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     names = Names.new()

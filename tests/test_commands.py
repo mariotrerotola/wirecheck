@@ -190,3 +190,35 @@ def test_strict_network_section_from_flows(tmp_path: Path) -> None:
     assert "UDP (not DNS) → 1.1.1.1:443 ×1" in text
     assert "TCP, not port 443 → 203.0.113.7:22 ×1" in text
     assert summary.to_json(s)["network"]["tcp_connections"] == 2
+
+
+def test_strict_records_only_forwarded_off_switches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from wirecheck import strict
+
+    seen: dict[str, Any] = {}
+
+    def fake_run(cmd: list[str], session_dir: Path, **kw: Any) -> int:
+        seen.update(kw)
+        return 0
+
+    monkeypatch.setattr(launcher, "HOME", tmp_path)
+    monkeypatch.setattr(strict, "run", fake_run)
+    monkeypatch.setattr(launcher, "_claude_access_token", lambda: None)
+    monkeypatch.setattr(launcher, "installed_version", lambda tool: "9.9.9")
+    monkeypatch.setenv("HOME", str(tmp_path))  # no ~/.codex/config.toml
+    monkeypatch.setenv("DISABLE_TELEMETRY", "1")
+    session, rc = launcher.run_strict(["claude", "-p", "x"], cwd=tmp_path)
+    meta = json.loads((session.dir / "meta.json").read_text())
+    assert rc == 0
+    assert "DISABLE_TELEMETRY" in meta["controls"]
+    assert set(meta["controls"]) <= set(seen["credentials"])
+    assert seen["credentials"]["DISABLE_TELEMETRY"] == "1"
+    assert not any(c.startswith("codex:") for c in meta["controls"])
+    assert seen["versions"] == {"CLAUDE_CODE_VERSION": "9.9.9"}
+
+
+def test_strict_rejects_bad_agent_version() -> None:
+    from wirecheck import strict
+
+    with pytest.raises(strict.StrictError):
+        strict.ensure_image("tool", {"CODEX_VERSION": "1.0; rm"})

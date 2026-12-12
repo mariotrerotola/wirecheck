@@ -306,3 +306,24 @@ def test_input_is_not_mutated() -> None:
     before = copy.deepcopy(data)
     render_html(data)
     assert data == before
+
+
+def test_network_section_is_rendered_and_escaped() -> None:
+    from wirecheck.report import render_html
+
+    page = render_html(
+        {
+            "tool": "t",
+            "mode": "strict",
+            "network": {
+                "dns": ["a.example", "<b>.example"],
+                "resolved_no_http": ["<b>.example"],
+                "udp": {"1.1.1.1:443": 2},
+                "tcp_connections": 3,
+                "tcp_non_443": {},
+            },
+        }
+    )
+    assert "<h2>NETWORK</h2>" in page
+    assert "resolved, no HTTP request seen: &lt;b&gt;.example" in page
+    assert "UDP (not DNS) → 1.1.1.1:443 ×2" in page

@@ -51,6 +51,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument(
         "--strict", action="store_true", help="run inside a container whose only exit is the proxy"
     )
+    r.add_argument(
+        "--agent-version",
+        metavar="X.Y.Z",
+        help="strict mode: agent version to install in the container (default: the one installed here)",
+    )
     r.add_argument("--json", action="store_true", help="print the summary as JSON")
     r.add_argument("command", nargs=argparse.REMAINDER, help="-- then the command to run")
 
@@ -74,6 +79,13 @@ def main(argv: list[str] | None = None) -> int:
 
     e = sub.add_parser("eval", help="measure detectors on synthetic flows")
     e.add_argument("--clean", type=int, default=100, help="number of clean bodies for false positives")
+    e.add_argument(
+        "--real-index",
+        nargs="?",
+        const=".",
+        metavar="DIR",
+        help="also count false positives against DIR's files and git, your identities and environment",
+    )
     e.add_argument("--json", action="store_true")
 
     sub.add_parser("sessions", help="list sessions")
@@ -84,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
         if not cmd:
             p.error("give the command after --, e.g. wirecheck run -- claude -p 'say OK'")
         if args.strict:
-            session, rc = launcher.run_strict(cmd)
+            session, rc = launcher.run_strict(cmd, agent_version=args.agent_version)
         else:
             session, rc, _, _ = launcher.run(cmd)
         out = summary.load(session.dir)
@@ -102,7 +114,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "eval":
         from . import evaluate
 
-        result = evaluate.run(n_clean=args.clean)
+        result = evaluate.run(
+            n_clean=args.clean, real_index=Path(args.real_index) if args.real_index else None
+        )
         if args.json:
             _dump({**result, "summary": evaluate.summarize(result)})
         else:
