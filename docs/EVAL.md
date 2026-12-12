@@ -58,3 +58,23 @@ Prediction check: every predicted value held.
 
 The README lists the unsupported forms with these measured zeros: split across messages, `\/`-escaped
 JSON, base64-encoded secrets and files, and partial files below 30%.
+
+## Real-traffic check, 2026-12-12 (after run 1)
+
+The detectors were then run on real traffic: Claude Code 2.1.314 (quick and strict mode) and Codex CLI
+0.177.1 (quick mode), in a test repository whose one file `calc.py` the agent was asked to read.
+
+- **Miss found:** Claude Code sent `calc.py` to the model, and the file detector reported nothing. Cause:
+  the agent's file-read tool prefixes each line with its number (`     1→def add(a, b):`), so no line hash
+  matched. The synthetic set did not contain this form. Fix: a line-number prefix is stripped before
+  hashing. The form `line-numbered` was added to `eval`; run 2 below. After the fix the same real run
+  reported `calc.py (100% of lines)` for Claude Code (quick and strict mode) and for Codex.
+- **Noise found:** the environment detector reported the agents' own configuration variables
+  (`CLAUDE_CODE_*`, set by the desktop app that launched the run) sent to their vendor. True, but not
+  informative. Variables named `CLAUDE*`, `ANTHROPIC_*`, `CODEX_*` and `OPENAI_*` are now skipped; keys
+  among them are still caught by the secret patterns.
+
+## Results, run 2 (2026-12-12, after the fix)
+
+Unchanged from run 1 for every row, plus files `line-numbered` 2/2 (1.00). False positives: 0 in 100.
+Decision unchanged.

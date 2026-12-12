@@ -3,64 +3,133 @@
 See what your AI coding agent sends, and to whom.
 
 ```
-uvx wirecheck run -- claude -p "say OK"
+wirecheck run -- claude -p "Read calc.py and say in one word what it does"
 ```
 
 ```
-wirecheck · claude-code 2.1.314 · quick mode · 66 requests · 9 hosts · 14.2s
+wirecheck · claude-code 2.1.314 · quick mode · 62 requests · 6 hosts · 9.1s
 
-  IDENTITY   account email (s***@e***.com) → api.anthropic.com /v1/messages ×1 [plain in body]
-  CONTEXT    first model call (…): 31,204 input tokens
-             system prompt 8.8 KB · system messages 126.9 KB · tools 65.6 KB (14) · last user turn 657 B
-  NO REPLY   http-intake.logs.….datadoghq.com /api/v2/logs ×1 (sent; no response recorded)
-  TELEMETRY  api.anthropic.com /api/event_logging/v2/batch ×8
-  MCP        15 calls to 5 hosts: …
-  BYPASS     node (pid 4121) → 203.0.113.7:443
-             content not visible in quick mode
+  IDENTITY   HIGH   account email (s***@e***.com) → api.anthropic.com /v1/messages (model context) ×1 [plain in body]
+             MEDIUM git name (S***) → api.anthropic.com /v1/messages (model context) ×1 [plain in body]
+  SECRETS    none detected (11 patterns and .env values searched)
+  FILES      MEDIUM file (calc.py (100% of lines)) → api.anthropic.com /v1/messages (model context) ×1 [lines in body]
+  GIT        MEDIUM commit SHA (commit 7d0f2dd…) → api.anthropic.com /api/event_logging/v2/batch ×3 [plain in body]
+  CONTEXT    first model call: 80,504 input tokens
+             system prompt 8.8 KB · system messages 126.1 KB · tools 65.6 KB (14) · history 0 B · last user turn 1004 B
+  TELEMETRY  api.anthropic.com /api/event_logging/v2/batch ×4
+             http-intake.logs.us5.datadoghq.com /api/v2/logs ×1
+  MCP        44 calls to 3 hosts: …
+  BYPASS     node (pid 23551) → 216.150.1.193:443
+             content not visible in quick mode; rerun with --strict
 ```
-*(shape of the output; numbers illustrative)*
+*(a real run on macOS, shortened; masked values and MCP host names replaced)*
 
-## What it does
+## Commands
 
-`wirecheck run -- <command>` starts a local proxy, runs the command with that proxy and a wirecheck
-certificate set **for that process only**, and prints what left the machine:
+| Command | What it answers |
+|---|---|
+| `wirecheck run -- <agent> …` | What did this run send, and to whom? (quick mode, your machine) |
+| `wirecheck run --strict -- <agent> …` | The same, with nothing able to leave except through the proxy (Docker) |
+| `wirecheck show [session]` | The summary again; `--json` for machines |
+| `wirecheck diff A B` | What changed between two runs: two versions of the agent, or two setups |
+| `wirecheck check [session]` | Does the traffic match what the vendor's documentation declares? |
+| `wirecheck report [session] --html FILE` | A shareable, self-contained page (redacted data only) |
+| `wirecheck eval` | How well do the detectors work? (synthetic flows, measured recall) |
+| `wirecheck sessions` | List past runs |
 
-- **IDENTITY**: your account email, git email and name, OS user name and hostname, searched for in every
-  outbound request in plain, JSON-escaped, URL-encoded and base64 form.
-- **CONTEXT**: for each model call, the API's own count of input tokens, and the size of the system prompt,
-  tool definitions, system messages, history and the last user turn (your prompt plus whatever the agent
-  injects into it).
-- **NO REPLY**: requests that were sent but got no response before the agent exited (often telemetry).
-- **TELEMETRY / MCP / CONFIG / UNKNOWN**: every destination, classified.
-- **BYPASS**: processes in the agent's process tree that connected somewhere *without* going through the
-  proxy, with PID and command line (secrets in the command line are masked).
-- **TLS**: clients that refused the wirecheck certificate: named, content not visible.
+Sessions are named by time; `last` and `last~1` work everywhere.
 
-Identity found inside a credential header (for example a login token issued by that same service) is
-labelled as such: it is usually expected, not a leak.
+## What it reports
 
-## What it does not do
+**Which of your data reached which destination.** Every finding is a pair (data, destination), and its
+severity depends on both: your email sent to the model you are talking to is expected; the same email in a
+telemetry batch to a third party is not.
 
-- It cannot see what happens on the vendor's servers.
-- Quick mode is not complete: a process that ignores proxy settings is reported as a bypass but its content
-  is not visible, and bypass detection samples sockets every 0.2 s, so short-lived connections can be missed.
-  The report says "none observed (sampled)", never "nothing was sent".
-- It never installs anything system-wide: no system proxy, no certificate in your keychain.
+| Data | How it is found |
+|---|---|
+| Identity: account email, git name and email, OS user, hostname | exact value: plain, URL-encoded, base64 |
+| Secrets: AWS, GitHub, Anthropic, OpenAI, Slack, Stripe, Google, Supabase keys, private keys; values in `.env` files | patterns; exact values |
+| Environment variables with distinctive values | exact value (the agents' own configuration variables are skipped) |
+| Git: remote, repository, branch, recent commit SHAs, author email | exact value |
+| Files in the working directory | ≥ 30% of a file's distinct lines sent, including the line-numbered form agents use when they read files |
+
+| Destination class | Examples |
+|---|---|
+| model API, auth (first party) | `api.anthropic.com /v1/messages`, `chatgpt.com /backend-api/codex/responses` |
+| telemetry, error reporting | `/api/event_logging`, Datadog, Sentry, `ab.chatgpt.com /otlp` |
+| MCP, config, update, unknown | everything else, classified by rules kept as data |
+
+A value found inside a credential header (a login token issued by that same service) is reported as `INFO`:
+usually expected, not a leak.
+
+It also reports **CONTEXT** (how big the first model call is, and of what: system prompt, tools, history,
+your turn), **NO REPLY** (requests sent but unanswered when the agent exited), **TLS** (clients that refused
+the wirecheck certificate) and **BYPASS** (processes that connected without the proxy).
+
+## Two modes
+
+**Quick mode** (default) runs the agent on your machine with a proxy and certificate set **for that process
+only**, through environment variables. Nothing is installed system-wide. A process that ignores proxy
+settings is reported as a bypass, by PID and command line, but its content is not visible; sockets are
+sampled every 0.2 s, so short-lived connections can be missed. The report says "none observed (sampled)",
+never "nothing was sent".
+
+**Strict mode** (`--strict`, needs Docker) runs the agent in a container whose only route out is a
+WireGuard tunnel to the proxy. Bypass is impossible by construction, and a NETWORK section names DNS
+lookups, non-HTTP connections and names resolved without any HTTP request. Your working directory is copied
+in (the agent's edits are discarded); credentials enter as environment values of one `docker create`, never
+in a command line; Claude Code's access token is read from the macOS keychain, Codex's `auth.json` is copied
+at mode 0600. The proxy sees your working directory read-only, so file, `.env` and git detection work.
+
+## Checking against the documentation
+
+`wirecheck check` compares a run with a manifest of what the vendor's documentation declares
+([claude-code](src/wirecheck/policies/claude-code.yaml), [codex](src/wirecheck/policies/codex.yaml)),
+including the documented off-switches. Verdicts:
+
+- **SHOULD BE OFF** (violation): traffic to a destination whose documented off-switch was set for this run.
+- **UNDECLARED** (violation): a third-party host the documentation does not declare.
+- **UNDOCUMENTED** (notice): a vendor endpoint that fits no documented category. Vendor docs describe
+  categories, not endpoints, so this is not called a violation.
+- **YOUR CONFIG**: MCP servers, their OAuth discovery and package fetches, which your configuration causes.
+
+The exit code is 1 when there is a violation, so `check` can run in CI. Example, Claude Code 2.1.314 with
+`DISABLE_TELEMETRY=1`: telemetry, Datadog and feature-flag traffic disappear; `check` reports no
+violations and four undocumented `api.anthropic.com` endpoints.
+
+## How good are the detectors?
+
+Measured, not claimed: `wirecheck eval` plants canaries in a temporary repository, sends them in generated
+requests of both API formats, and counts what is found. Method, prediction and decision rule were written
+before the first run: [docs/EVAL.md](docs/EVAL.md).
+
+| Detector | Detected | Not detected (measured recall 0) |
+|---|---|---|
+| identity, `.env`, env, git | plain, URL-encoded, base64: recall 1.00 | value split across two messages; `\/`-escaped JSON (git remote) |
+| secret patterns | plain: 1.00 | base64, URL-encoded, split |
+| files | whole, ≥ 50% of lines, line-numbered: 1.00 | 20% of lines (below the threshold, by design), base64 |
+
+False positives: 0 in 100 clean bodies (Python standard-library source).
+
+One gap was found in real traffic, not by the synthetic set: Claude Code sends files it reads with line
+numbers, which the first version missed. It is fixed, and the form is now part of `eval`.
 
 ## Your data
 
-wirecheck sees your prompts and tokens, and is built to store none of them. Detection runs inside the proxy process;
-only redacted events are written, to `~/.wirecheck/sessions/<id>/` (directory mode 0700): destinations,
-sizes, masked previews and hashes; key-like URL segments and your home directory are masked. Authorization
-headers and cookies are never stored. The CA private key
-lives in `~/.wirecheck/ca/` (mode 0600). wirecheck makes no network calls of its own.
+wirecheck sees your prompts and tokens and is built to store none of them. Detection runs inside the proxy;
+only redacted events are written, to `~/.wirecheck/sessions/<id>/` (mode 0700): destinations, sizes, masked
+previews and hashes. Key-like URL segments, your home directory and any value a detector matched are
+masked everywhere, including in User-Agent headers. Authorization headers and cookies are never stored.
+The CA private key lives in `~/.wirecheck/ca/` (mode 0600). wirecheck makes no network calls of its own.
+
+It cannot see what happens on the vendor's servers.
 
 ## Status
 
-Early. Tested on macOS with Claude Code 2.1.314 in non-interactive mode (`claude -p`). Interactive use
-(the terminal is handed to the agent) is implemented but not yet tested; Codex under wirecheck is not tested
-yet (the capture itself was verified in a spike). Strict mode (a container whose only way out is a
-WireGuard tunnel to the proxy) is designed and was validated in a manual spike; it is not in this release.
+Version 0.0.1. Tested on macOS (Docker Desktop for strict mode) with Claude Code 2.1.314 and Codex CLI
+0.177.1, both non-interactive (`claude -p`, `codex exec`). Not yet tested: interactive sessions (the terminal
+is handed to the agent), native Linux, Windows. `codex exec` waits for standard input when it is not a
+terminal: pass `</dev/null` when scripting.
 
 ## Development
 
