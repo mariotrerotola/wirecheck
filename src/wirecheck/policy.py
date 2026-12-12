@@ -2,9 +2,11 @@
 
 A manifest lists the destinations a tool's own documentation declares, each with the switches that
 documentation says turn it off. `check` reports, each verdict pointing at the endpoint that caused it:
-- undeclared: traffic to a destination the manifest does not list (user-configured MCP servers are
-  reported separately, since they are the user's choice, not the tool's);
-- should_be_off: traffic to a destination whose documented off-switch was set for this session.
+- should_be_off (violation): traffic to a destination whose documented off-switch was set;
+- undeclared (violation): traffic to a third-party host the documentation does not declare;
+- undocumented (notice): traffic to the vendor's own hosts that fits no documented category. Vendor docs
+  describe categories, not endpoints, so this is reported but is not a violation;
+- yours: MCP servers and package registries, which the user's own configuration causes.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from ruamel.yaml import YAML
 from .classify import MCP
 
 BUILTIN = Path(__file__).parent / "policies"
+USER_SIDE_HOSTS = ("registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "registry.yarnpkg.com")
 CONTROL_ENV = re.compile(
     r"TELEMETRY|DISABLE|NONESSENTIAL|OTEL|DO_NOT_TRACK|ANALYTICS|GROWTHBOOK|FEATURE_FLAGS"
 )
@@ -66,11 +69,12 @@ class Manifest:
     sources: list[str]
     destinations: list[Destination]
     checked: str = ""
+    first_party: list[str] = field(default_factory=list)
 
 
 @dataclass
 class Verdict:
-    kind: str  # undeclared | should_be_off | user_mcp | ok
+    kind: str  # should_be_off | undeclared | undocumented | yours | ok
     endpoint: str
     cls: str
     count: int
@@ -95,6 +99,7 @@ def load_manifest(ref: str) -> Manifest:
         match=[str(m) for m in doc.get("match", [doc["tool"]])],
         sources=[str(s) for s in doc.get("sources", [])],
         checked=str(doc.get("checked", "")),
+        first_party=[str(h) for h in doc.get("first_party", [])],
         destinations=[
             Destination(
                 host=str(d["host"]),
@@ -126,10 +131,25 @@ def check(data: dict[str, Any], manifest: Manifest) -> list[Verdict]:
         dest = next((d for d in manifest.destinations if d.matches(host, path)), None)
         count = int(ep.get("count", 0))
         if dest is None:
-            if ep.get("class") == MCP:
-                out.append(Verdict("user_mcp", key, MCP, count, "MCP server configured by the user"))
+            cls = str(ep.get("class", "?"))
+            if cls == MCP:
+                out.append(Verdict("yours", key, cls, count, "MCP server in your configuration"))
+            elif path.startswith("/.well-known/oauth-"):
+                out.append(
+                    Verdict("yours", key, cls, count, "OAuth discovery for an MCP server you configured")
+                )
+            elif any(fnmatch.fnmatch(host, h) for h in USER_SIDE_HOSTS):
+                out.append(
+                    Verdict("yours", key, cls, count, "package fetch, likely by an MCP server you configured")
+                )
+            elif any(fnmatch.fnmatch(host, h) for h in manifest.first_party):
+                out.append(
+                    Verdict("undocumented", key, cls, count, "vendor host; fits no documented category")
+                )
             else:
-                out.append(Verdict("undeclared", key, ep.get("class", "?"), count, "not in the manifest"))
+                out.append(
+                    Verdict("undeclared", key, cls, count, "third-party host not in the documentation")
+                )
             continue
         on = sorted(controls & set(dest.disabled_by))
         if on:
@@ -140,7 +160,8 @@ def check(data: dict[str, Any], manifest: Manifest) -> list[Verdict]:
             )
         else:
             out.append(Verdict("ok", key, dest.cls, count, dest.purpose))
-    return sorted(out, key=lambda v: (not v.violation, v.kind, v.endpoint))
+    rank = {"should_be_off": 0, "undeclared": 1, "undocumented": 2, "yours": 3, "ok": 4}
+    return sorted(out, key=lambda v: (rank[v.kind], v.endpoint))
 
 
 def render(verdicts: list[Verdict], manifest: Manifest, controls: list[str]) -> str:
@@ -152,7 +173,8 @@ def render(verdicts: list[Verdict], manifest: Manifest, controls: list[str]) -> 
     labels = {
         "should_be_off": "SHOULD BE OFF",
         "undeclared": "UNDECLARED",
-        "user_mcp": "YOUR MCP",
+        "undocumented": "UNDOCUMENTED",
+        "yours": "YOUR CONFIG",
         "ok": "DECLARED",
     }
     for v in verdicts:

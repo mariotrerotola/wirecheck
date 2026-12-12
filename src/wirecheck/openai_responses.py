@@ -40,6 +40,7 @@ class ResponsesCall:
     input_tokens: int | None = None  # as reported by the API; already includes cached tokens
     cached_tokens: int | None = None
     output_tokens: int | None = None
+    warmup: bool = False  # "generate": false: a prewarm request that produces no output
 
 
 def _size(x: Any) -> int:
@@ -100,6 +101,7 @@ def decode_request(body: bytes) -> ResponsesCall | None:
     if isinstance(reasoning, dict) and isinstance(reasoning.get("effort"), str):
         call.reasoning_effort = reasoning["effort"]
     call.key_bytes = {k: _size(v) for k, v in req.items()}
+    call.warmup = req.get("generate") is False
     call.instructions_bytes = call.key_bytes.get("instructions", 0)
     call.tools_bytes = call.key_bytes.get("tools", 0)
     call.input_bytes = call.key_bytes.get("input", 0)

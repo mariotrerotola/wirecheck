@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from .summary import first_call
+
 
 @dataclass
 class Diff:
@@ -35,8 +37,7 @@ class Diff:
 
 
 def _first_call(d: dict[str, Any]) -> dict[str, Any] | None:
-    calls = d.get("model_calls") or []
-    return min(calls, key=lambda c: c.get("t", 0)) if calls else None
+    return first_call(list(d.get("model_calls") or []))
 
 
 def _pct(old: int, new: int) -> str:

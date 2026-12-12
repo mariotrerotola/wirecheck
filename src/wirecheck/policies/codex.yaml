@@ -5,6 +5,7 @@
 tool: codex
 match: [codex]
 checked: "2026-12-12"
+first_party: ["chatgpt.com", "*.chatgpt.com", "*.openai.com", "openai.com"]
 sources:
   - https://developers.openai.com/codex/config-reference
   - https://developers.openai.com/codex/config-advanced

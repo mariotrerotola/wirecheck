@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import secrets
+from . import secret_patterns as secrets
 from .classify import AUTH, MODEL_API
 from .files import FileIndex
 from .identity import Identity, _git, find, gather
@@ -33,7 +33,10 @@ ENV_SKIP = re.compile(
     r"VISUAL|PAGER|MANPATH|INFOPATH|XPC_.*|__CF.*|SSH_AUTH_SOCK|DISPLAY|WIRECHECK_.*|HTTPS?_PROXY|"
     r"ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|"
     r"CODEX_CA_CERTIFICATE|VIRTUAL_ENV.*|CONDA_.*|PYENV_.*|NVM_.*|HOMEBREW_.*|ITERM.*|VSCODE_.*|"
-    r"npm_.*|PS1|COMMAND_MODE|MallocNanoZone|LaunchInstanceID|SECURITYSESSIONID|ORIGINAL_XDG_.*|XDG_.*)$",
+    r"npm_.*|PS1|COMMAND_MODE|MallocNanoZone|LaunchInstanceID|SECURITYSESSIONID|ORIGINAL_XDG_.*|XDG_.*|"
+    # the agents' own configuration: sent to their vendor by design; keys among them are still caught by
+    # the secret patterns
+    r"CLAUDE.*|ANTHROPIC_.*|CODEX_.*|OPENAI_.*)$",
     re.I,
 )
 SECRETISH = re.compile(r"KEY|TOKEN|SECRET|PASS|AUTH|CRED|PRIVATE", re.I)

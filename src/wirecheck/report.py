@@ -240,7 +240,8 @@ def _bar_parts(c: Mapping[str, Any]) -> list[tuple[str, int]]:
 
 
 def _context(calls: list[Mapping[str, Any]]) -> str:
-    c = min(calls, key=lambda m: float(m.get("t") or 0))  # first sent, not first finished
+    real = [m for m in calls if not m.get("warmup")] or calls
+    c = min(real, key=lambda m: float(m.get("t") or 0))  # first sent, not first finished; skip prewarm
     tokens = c.get("input_tokens")
     tok = f"{_int(tokens):,} input tokens" if tokens is not None else "input tokens n/a"
     model = c.get("model") or "model n/a"

@@ -45,7 +45,10 @@ class Capture:
     def __init__(self) -> None:
         self.out = Path(os.environ["WIRECHECK_EVENTS"])
         cwd = os.environ.get("WIRECHECK_CWD")
-        self.det = Detector(Path(cwd) if cwd else None)
+        environ = None
+        if os.environ.get("WIRECHECK_SKIP_ENV"):  # strict mode: the agent's environment is not ours
+            environ = {k: v for k, v in os.environ.items() if k.startswith("WIRECHECK_")}
+        self.det = Detector(Path(cwd) if cwd else None, environ=environ)
         self.lock = threading.Lock()
         self.pending: dict[str, dict[str, Any]] = {}
         self.calls: dict[str, Any] = {}

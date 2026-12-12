@@ -71,13 +71,23 @@ def test_check_flags_undeclared_and_should_be_off() -> None:
     data = _data()
     data["endpoints"]["api.anthropic.com /api/claude_code_penguin_mode"] = {"class": "unknown", "count": 1}
     data["endpoints"]["mcp.example.com /mcp"] = {"class": "mcp", "count": 3}
+    data["endpoints"]["tracker.example.net /collect"] = {"class": "unknown", "count": 1}
+    data["endpoints"]["api.figma.com /.well-known/oauth-authorization-server"] = {
+        "class": "unknown",
+        "count": 1,
+    }
+    data["endpoints"]["registry.npmjs.org /chrome-devtools-mcp"] = {"class": "update", "count": 1}
     data["meta"] = {"controls": ["DISABLE_TELEMETRY"]}
     verdicts = {v.endpoint: v for v in policy.check(data, m)}
     assert verdicts["api.anthropic.com /v1/messages"].kind == "ok"
     assert verdicts["api.anthropic.com /api/event_logging/v2/batch"].kind == "should_be_off"
-    assert verdicts["api.anthropic.com /api/claude_code_penguin_mode"].kind == "undeclared"
-    assert verdicts["mcp.example.com /mcp"].kind == "user_mcp"
+    assert verdicts["api.anthropic.com /api/claude_code_penguin_mode"].kind == "undocumented"
+    assert not verdicts["api.anthropic.com /api/claude_code_penguin_mode"].violation
+    assert verdicts["mcp.example.com /mcp"].kind == "yours"
     assert not verdicts["mcp.example.com /mcp"].violation
+    assert verdicts["tracker.example.net /collect"].kind == "undeclared"
+    assert verdicts["registry.npmjs.org /chrome-devtools-mcp"].kind == "yours"
+    assert verdicts["api.figma.com /.well-known/oauth-authorization-server"].kind == "yours"
     text = policy.render(list(verdicts.values()), m, ["DISABLE_TELEMETRY"])
     assert "SHOULD BE OFF" in text and "2 violation(s)" in text
 
@@ -149,3 +159,34 @@ def test_cli_show_diff_check_report_sessions(
     assert cli.main(["sessions"]) == 0
     assert capsys.readouterr().out.count("quick") == 2
     assert summary.load(tmp_path / "sessions" / "20260101-000000-aaaa").schema == 2
+
+
+def test_tool_from_codex_user_agents_and_first_call_skips_warmup() -> None:
+    m = summary.TOOL_UA.search("codex_exec/0.177.1 (Mac OS 27.3.0; arm64) unknown")
+    assert m and m.group(1) == "codex_exec"
+    assert summary.TOOL_UA.search("codex-mcp-client/0.177.1") is None
+    calls = [{"t": 1, "warmup": True, "input_bytes": 2}, {"t": 2, "input_bytes": 9000}, {"t": 3}]
+    assert summary.first_call(calls) == calls[1]
+    assert summary.first_call([{"t": 1, "warmup": True}]) == {"t": 1, "warmup": True}
+    assert summary.first_call([]) is None
+
+
+def test_strict_network_section_from_flows(tmp_path: Path) -> None:
+    d = _fake_session(tmp_path, "20260103-000000-cccc", "claude-cli/2.1.314")
+    (d / "meta.json").write_text(json.dumps({"mode": "strict"}))
+    flows = [
+        {"kind": "dns", "name": "api.anthropic.com", "type": "A"},
+        {"kind": "dns", "name": "tracker.example.net", "type": "A"},
+        {"kind": "conn", "proto": "udp", "dst": "10.0.0.53:53"},
+        {"kind": "conn", "proto": "udp", "dst": "1.1.1.1:443"},
+        {"kind": "conn", "proto": "tcp", "dst": "160.79.104.10:443"},
+        {"kind": "conn", "proto": "tcp", "dst": "203.0.113.7:22"},
+    ]
+    (d / "flows.jsonl").write_text("\n".join(json.dumps(f) for f in flows))
+    s = summary.load(d)
+    text = summary.render(s)
+    assert "NETWORK" in text
+    assert "resolved, no HTTP request seen: tracker.example.net" in text
+    assert "UDP (not DNS) → 1.1.1.1:443 ×1" in text
+    assert "TCP, not port 443 → 203.0.113.7:22 ×1" in text
+    assert summary.to_json(s)["network"]["tcp_connections"] == 2

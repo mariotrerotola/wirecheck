@@ -4,6 +4,7 @@
 tool: claude-code
 match: [claude-cli, claude-code]
 checked: "2026-12-12"
+first_party: ["api.anthropic.com", "*.anthropic.com", "claude.ai", "*.claude.ai", "*.claude.com"]
 sources:
   - https://code.claude.com/docs/en/data-usage
   - https://code.claude.com/docs/en/env-vars

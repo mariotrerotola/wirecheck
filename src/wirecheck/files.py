@@ -33,8 +33,11 @@ def _h(line: str) -> bytes:
     return hashlib.blake2b(line.encode(), digest_size=8).digest()
 
 
+LINE_NO = re.compile(r"^\s*\d{1,7}(?:\u2192|\t|\s*\|)")  # agent file-read output: "    12→code", "12\tcode"
+
+
 def _norm(line: str) -> str | None:
-    s = line.strip()
+    s = LINE_NO.sub("", line, count=1).strip()
     if len(s) < MIN_LINE or len(WORDY.findall(s)) < 6:
         return None
     return s

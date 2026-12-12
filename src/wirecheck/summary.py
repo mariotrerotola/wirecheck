@@ -16,7 +16,15 @@ from typing import Any
 from .accounting import is_loopback
 from .classify import AUTH, CONFIG, ERROR_REPORTING, MCP, MODEL_API, TELEMETRY, UNKNOWN, UPDATE
 
-TOOL_UA = re.compile(r"(claude-cli|claude-code|codex_cli_rs|codex-cli|codex)/([\w.\-]+)", re.I)
+TOOL_UA = re.compile(r"(claude-cli|claude-code|codex(?:[_-](?!mcp)\w+)?)/([\w.\-]+)", re.I)
+
+
+def first_call(calls: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The first model call sent (not first finished), skipping prewarm requests that carry no context."""
+    real = [c for c in calls if not c.get("warmup")] or calls
+    return min(real, key=lambda m: float(m.get("t") or 0)) if real else None
+
+
 RANK = {"high": 0, "medium": 1, "low": 2, "info": 3}
 CATEGORIES = [
     ("IDENTITY", "identity."),
@@ -70,6 +78,7 @@ class Summary:
     local: list[dict[str, Any]] = field(default_factory=list)
     accounting: dict[str, Any] = field(default_factory=dict)
     meta: dict[str, Any] = field(default_factory=dict)
+    network: dict[str, Any] = field(default_factory=dict)  # strict mode: DNS and non-HTTP flows
 
 
 def _v1_finding(m: dict[str, Any]) -> dict[str, Any]:
@@ -148,7 +157,35 @@ def load(session_dir: Path) -> Summary:
         s.accounting = json.loads(acct_file.read_text())
         for b in s.accounting.get("bypass", []):
             (s.local if is_loopback(b["remote"]) else s.bypass).append(b)
+    flows_file = session_dir / "flows.jsonl"
+    if flows_file.exists():
+        s.network = _network(flows_file, s.hosts)
     return s
+
+
+DNS_SERVER = "10.0.0.53:53"  # the tunnel's resolver (strict mode)
+
+
+def _network(path: Path, http_hosts: set[str]) -> dict[str, Any]:
+    names: set[str] = set()
+    udp: Counter[str] = Counter()
+    tcp: Counter[str] = Counter()
+    for line in path.read_text().splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("kind") == "dns" and rec.get("name"):
+            names.add(str(rec["name"]).rstrip(".").lower())
+        elif rec.get("kind") == "conn" and rec.get("dst") and rec.get("dst") != DNS_SERVER:
+            (udp if rec.get("proto") == "udp" else tcp)[str(rec["dst"])] += 1
+    return {
+        "dns": sorted(names),
+        "resolved_no_http": sorted(n for n in names if n not in {h.lower() for h in http_hosts}),
+        "udp": dict(udp),
+        "tcp_connections": sum(tcp.values()),
+        "tcp_non_443": {k: v for k, v in tcp.items() if not k.endswith(":443")},
+    }
 
 
 def _path_template(path: str) -> str:
@@ -211,8 +248,8 @@ def render(s: Summary, command: str = "") -> str:
         if len(found) > 12:
             lines.append(f"  {'':<10} … and {len(found) - 12} more (wirecheck show --json)")
 
-    if s.model_calls:
-        c = min(s.model_calls, key=lambda m: m.get("t", 0))  # first sent, not first finished
+    c = first_call(s.model_calls)
+    if c is not None:
         tok = (
             f"{c['input_tokens']:,} input tokens" if c.get("input_tokens") is not None else "input tokens n/a"
         )
@@ -270,6 +307,15 @@ def render(s: Summary, command: str = "") -> str:
                 "samples; short-lived connections can be missed)"
             ],
         )
+    net = s.network
+    if net:
+        rows = [f"DNS: {len(net['dns'])} name(s) resolved; {net['tcp_connections']} TCP connection(s)"]
+        rows += [f"resolved, no HTTP request seen: {n}" for n in net["resolved_no_http"][:6]]
+        rows += [f"UDP (not DNS) → {k} ×{v}" for k, v in sorted(net["udp"].items())[:6]]
+        rows += [f"TCP, not port 443 → {k} ×{v}" for k, v in sorted(net["tcp_non_443"].items())[:6]]
+        if len(rows) == 1:
+            rows.append("no UDP besides DNS, no TCP outside port 443, every resolved name had HTTP traffic")
+        section("NETWORK", rows)
     if s.local:
         section("LOCAL", [f"{len(s.local)} loopback connection(s) not via the proxy (local services)"])
     return "\n".join(lines)
@@ -277,11 +323,17 @@ def render(s: Summary, command: str = "") -> str:
 
 def context_parts(c: dict[str, Any]) -> list[str]:
     if c.get("api") == "openai_responses":
-        parts = [f"instructions {_kb(c.get('instructions_bytes', 0))}"]
+        sent = c.get("key_bytes") or {}
+        parts = []
+        if "instructions" in sent or not sent:
+            parts.append(f"instructions {_kb(c.get('instructions_bytes', 0))}")
         if c.get("system_msg_bytes"):
             parts.append(f"system/developer items {_kb(c['system_msg_bytes'])}")
+        if "tools" in sent or not sent:
+            parts.append(f"tools {_kb(c.get('tools_bytes', 0))} ({len(c.get('tool_names', []))})")
+        else:
+            parts.append("tools not in this request")
         parts += [
-            f"tools {_kb(c.get('tools_bytes', 0))} ({len(c.get('tool_names', []))})",
             f"input {_kb(c.get('input_bytes', 0))}",
             f"last user turn {_kb(c.get('last_user_bytes', 0))}",
         ]
@@ -326,4 +378,5 @@ def to_json(s: Summary) -> dict[str, Any]:
         "local": s.local,
         "accounting": {k: v for k, v in s.accounting.items() if k != "bypass"},
         "meta": s.meta,
+        "network": s.network,
     }

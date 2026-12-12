@@ -242,3 +242,10 @@ def test_malformed_response_bodies_do_not_raise(body: bytes) -> None:
     call = oai.ResponsesCall()
     oai.decode_response(call, body)
     assert (call.input_tokens, call.cached_tokens, call.output_tokens) == (None, None, None)
+
+
+def test_prewarm_request_is_marked_warmup() -> None:
+    call = oai.decode_request(json.dumps({"model": "m", "input": [], "generate": False}).encode())
+    assert call is not None and call.warmup
+    call = oai.decode_request(json.dumps({"model": "m", "input": "hi"}).encode())
+    assert call is not None and not call.warmup

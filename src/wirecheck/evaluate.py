@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from . import __version__, secrets
+from . import __version__
+from . import secret_patterns as secrets
 from .classify import MODEL_API
 from .detect import Detector
 from .identity import Identity
@@ -123,6 +124,12 @@ def _file_cases(det: Detector) -> list[dict[str, Any]]:
                 {"detector": "files", "rule": "file.sent", "format": fmt, "form": form, "planted": 1,
                  "detected": int(any(f["rule"] == "file.sent" for f in found))}
             )  # fmt: skip
+        numbered = "\n".join(f"{i + 1:>6}\u2192{line}" for i, line in enumerate(CANARY_FILE_LINES))
+        found = det.findings(MODEL_API, [("body", build([numbered]))])
+        rows.append(
+            {"detector": "files", "rule": "file.sent", "format": fmt, "form": "line-numbered", "planted": 1,
+             "detected": int(any(f["rule"] == "file.sent" for f in found))}
+        )  # fmt: skip
         b64 = base64.b64encode("\n".join(CANARY_FILE_LINES).encode()).decode()
         found = det.findings(MODEL_API, [("body", build([b64]))])
         rows.append(
