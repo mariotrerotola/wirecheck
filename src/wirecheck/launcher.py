@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .accounting import Accounting
+from .policy import controls
+from .redact import redact_home
 
 HOME = Path(os.environ.get("WIRECHECK_HOME", Path.home() / ".wirecheck"))
 ADDON = Path(__file__).with_name("capture_addon.py")  # loaded by mitmdump, never imported here
@@ -151,7 +153,15 @@ def run(cmd: list[str], cwd: Path | None = None) -> tuple[Session, int, Accounti
     session = new_session()
     proxy = start_proxy(session, cwd)
     (session.dir / "meta.json").write_text(
-        json.dumps({"command": cmd[0], "argc": len(cmd), "mode": "quick", "started": time.time()})
+        json.dumps(
+            {
+                "command": redact_home(cmd[0]),
+                "argc": len(cmd),
+                "mode": "quick",
+                "started": time.time(),
+                "controls": controls(),
+            }
+        )
     )
     tty = sys.stdin.isatty()
     t0 = time.time()
@@ -199,3 +209,74 @@ def run(cmd: list[str], cwd: Path | None = None) -> tuple[Session, int, Accounti
         )
     )
     return session, rc, acct, elapsed
+
+
+CODEX_AUTH_IN_CONTAINER = "/home/agent/.codex/auth.json"  # matches the tool image's non-root user
+
+
+def _claude_access_token() -> str | None:
+    """Claude Code's access token from the macOS keychain (never its refresh token)."""
+    try:
+        out = subprocess.run(
+            ["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        token = json.loads(out.stdout)["claudeAiOauth"]["accessToken"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return None
+    return token if isinstance(token, str) else None
+
+
+def run_strict(cmd: list[str], cwd: Path | None = None) -> tuple[Session, int]:
+    """Strict mode: the agent runs in a container whose only route out is the proxy (see strict.py)."""
+    import tempfile
+
+    from . import strict
+    from .identity import gather
+
+    cwd = cwd or Path.cwd()
+    session = new_session()
+    (session.dir / "meta.json").write_text(
+        json.dumps(
+            {
+                "command": redact_home(cmd[0]),
+                "argc": len(cmd),
+                "mode": "strict",
+                "started": time.time(),
+                "controls": controls(),
+            }
+        )
+    )
+    credentials: dict[str, str] = {}
+    files: dict[str, Path] = {}
+    tool = Path(cmd[0]).name
+    if (
+        tool == "claude"
+        and "CLAUDE_CODE_OAUTH_TOKEN" not in os.environ
+        and "ANTHROPIC_API_KEY" not in os.environ
+    ):
+        token = _claude_access_token()
+        if token:
+            credentials["CLAUDE_CODE_OAUTH_TOKEN"] = token
+    for name in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
+        if os.environ.get(name):
+            credentials[name] = os.environ[name]
+    codex_auth = Path.home() / ".codex" / "auth.json"
+    if tool == "codex" and codex_auth.exists():
+        files[CODEX_AUTH_IN_CONTAINER] = codex_auth
+    t0 = time.time()
+    with tempfile.TemporaryDirectory(prefix="wirecheck-id-") as td:
+        ident_file = Path(td) / "identities.json"
+        ident_file.touch(mode=0o600)
+        ident_file.write_text(
+            json.dumps([{"kind": i.kind, "value": i.value, "severity": i.severity} for i in gather(cwd=cwd)])
+        )
+        rc = strict.run(
+            cmd, session.dir, workdir=cwd, credentials=credentials, files=files, identities_file=ident_file
+        )
+    (session.dir / "accounting.json").write_text(
+        json.dumps({"available": False, "mode": "strict", "elapsed": time.time() - t0, "exit_code": rc})
+    )
+    return session, rc

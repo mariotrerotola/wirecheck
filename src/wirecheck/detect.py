@@ -128,10 +128,18 @@ def file_identities(path: str | None) -> list[Identity]:
 
 
 class Detector:
-    def __init__(self, cwd: Path | None, environ: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        cwd: Path | None,
+        environ: dict[str, str] | None = None,
+        identities: list[Identity] | None = None,
+    ) -> None:
         environ = dict(os.environ if environ is None else environ)
-        idents = [Identity(f"identity.{i.kind}", i.value, i.severity) for i in gather(cwd=cwd)]
-        idents += file_identities(environ.get("WIRECHECK_IDENTITIES_FILE"))
+        if identities is None:
+            idents = [Identity(f"identity.{i.kind}", i.value, i.severity) for i in gather(cwd=cwd)]
+            idents += file_identities(environ.get("WIRECHECK_IDENTITIES_FILE"))
+        else:
+            idents = list(identities)
         self.identities = idents
         needles: list[Identity] = []
         for n in idents + dotenv_values(cwd) + git_values(cwd) + env_values(environ):

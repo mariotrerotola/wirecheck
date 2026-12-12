@@ -1,0 +1,33 @@
+# Destinations the Codex CLI documentation declares. Checked 2026-12-12 (config reference and advanced
+# config pages; the analytics sections were read from a summary of a truncated page, so key names are to be
+# re-checked). Codex's off-switches are config keys in ~/.codex/config.toml, recorded by wirecheck as
+# "codex:<key>=<value>". "inferred" marks a host the docs do not name.
+tool: codex
+match: [codex]
+checked: "2026-12-12"
+sources:
+  - https://developers.openai.com/codex/config-reference
+  - https://developers.openai.com/codex/config-advanced
+destinations:
+  - host: chatgpt.com
+    path: /backend-api/codex/responses*
+    class: model_api
+    purpose: model requests (ChatGPT sign-in); no off-switch
+  - host: api.openai.com
+    path: /v1/responses*
+    class: model_api
+    purpose: model requests (API key); no off-switch
+  - host: chatgpt.com
+    path: /backend-api/codex/analytics-events/*
+    class: telemetry
+    purpose: anonymous usage and health data (inferred path)
+    disabled_by: ["codex:analytics.enabled=false"]
+  - host: ab.chatgpt.com
+    path: /otlp/*
+    class: telemetry
+    purpose: built-in statsig metrics exporter (inferred host)
+    disabled_by: ["codex:analytics.enabled=false", "codex:otel.metrics_exporter=none"]
+  - host: auth.openai.com
+    path: "*"
+    class: auth
+    purpose: sign-in and token refresh

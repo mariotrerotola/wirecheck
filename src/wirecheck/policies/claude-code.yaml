@@ -1,0 +1,58 @@
+# Destinations Claude Code's own documentation declares, with the switches it documents to turn them off.
+# Checked against the docs on 2026-12-12. "inferred" marks a host or path that the docs describe only
+# generically ("third-party logging infrastructure"); it was matched to observed traffic, not named by the docs.
+tool: claude-code
+match: [claude-cli, claude-code]
+checked: "2026-12-12"
+sources:
+  - https://code.claude.com/docs/en/data-usage
+  - https://code.claude.com/docs/en/env-vars
+destinations:
+  - host: api.anthropic.com
+    path: /v1/messages*
+    class: model_api
+    purpose: model requests (prompts and outputs); no off-switch
+    source: data-usage
+  - host: api.anthropic.com
+    path: /api/event_logging/*
+    class: telemetry
+    purpose: metrics sent to Anthropic
+    disabled_by: [DISABLE_TELEMETRY, DO_NOT_TRACK, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC]
+    source: data-usage, env-vars
+  - host: "*.datadoghq.com"
+    path: "*"
+    class: telemetry
+    purpose: metrics to "third-party logging infrastructure" (inferred host)
+    disabled_by: [DISABLE_TELEMETRY, DO_NOT_TRACK, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC]
+    source: data-usage
+  - host: "*sentry.io"
+    path: "*"
+    class: error_reporting
+    purpose: error reports to "a third-party error tracking service" (inferred host)
+    disabled_by: [DISABLE_ERROR_REPORTING, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC]
+    source: data-usage
+  - host: api.anthropic.com
+    path: /api/eval/*
+    class: config
+    purpose: feature flags (inferred path)
+    disabled_by: [DISABLE_GROWTHBOOK, CLAUDE_CODE_DISABLE_FEATURE_FLAGS, DISABLE_TELEMETRY, DO_NOT_TRACK, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC]
+    source: env-vars
+  - host: api.anthropic.com
+    path: /api/web/domain_info*
+    class: config
+    purpose: WebFetch domain safety check (hostname only); off with skipWebFetchPreflight setting
+    source: data-usage
+  - host: api.anthropic.com
+    path: /api/oauth/*
+    class: auth
+    purpose: account and organisation lookups for the signed-in user
+  - host: console.anthropic.com
+    path: /v1/oauth/*
+    class: auth
+    purpose: sign-in
+  - host: storage.googleapis.com
+    path: "*"
+    class: update
+    purpose: install and update downloads from a "distribution server" (inferred host)
+    disabled_by: [DISABLE_AUTOUPDATER, DISABLE_UPDATES, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC]
+    source: data-usage, env-vars
