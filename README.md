@@ -24,6 +24,39 @@ wirecheck · claude-code 2.1.314 · quick mode · 62 requests · 6 hosts · 9.1s
 ```
 *(a real run on macOS, shortened; masked values, MCP host names and the bypass address replaced)*
 
+## Install
+
+```
+uv tool install git+https://github.com/mariotrerotola/wirecheck
+```
+
+Python 3.12+. Strict mode needs Docker. Tested on macOS; the native app is in [`macos/`](macos/README.md).
+
+![The wirecheck macOS app showing one Claude Code session: no data left for an unexpected destination, your data mapped to destinations, destinations grouped by purpose](docs/app.png)
+*(the macOS app on a real Claude Code session; masked values, user names and MCP host names replaced)*
+
+## What it found
+
+Claude Code on macOS, December 2026, normal tasks, nothing planted. One machine: read these as examples
+of what wirecheck shows, not as a survey.
+
+- **Your account email and the files the agent reads go to `/v1/messages`**, in the model's context. That
+  is what you asked for, so it is reported, not warned about.
+- **Telemetry goes to `api.anthropic.com/api/event_logging` and to Datadog**
+  (`http-intake.logs.us5.datadoghq.com`); Anthropic's documentation lists the Datadog hosts as optional
+  telemetry. With `DISABLE_TELEMETRY=1`, telemetry, Datadog and feature-flag traffic disappeared (one run,
+  quick and strict mode).
+- **An MCP server started by the agent through `npx` connected straight to its service, ignoring the
+  proxy.** Quick mode names it as a bypass (process, command line, token masked); strict mode makes it
+  impossible.
+- **2.1.314 → 2.1.346** (strict mode, same task): a new endpoint `/api/directory/server-urls`; new headers
+  on `/v1/messages` (`anthropic-routing-hint`, `x-cc-atis`, `x-claude-1p-request-class`);
+  `/mcp-registry/v0/servers` no longer called; system prompt 16% longer. Three runs of the same version
+  gave identical diffs, so one run per version is a usable baseline. The two versions are 32 releases
+  apart, so no change is attributed to a single release.
+- **Warnings fired in 0 of 5 fresh sessions** (Claude Code and Codex, MCP servers on): wirecheck
+  interrupts you for secrets and for data at unexpected hosts, not for normal work.
+
 ## Commands
 
 | Command | What it answers |
