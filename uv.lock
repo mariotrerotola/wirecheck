@@ -1282,6 +1282,7 @@ version = "0.0.1"
 source = { editable = "." }
 dependencies = [
     { name = "mitmproxy" },
+    { name = "ruamel-yaml" },
 ]
 
 [package.dev-dependencies]
@@ -1292,7 +1293,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "mitmproxy", specifier = ">=12.3,<13" }]
+requires-dist = [
+    { name = "mitmproxy", specifier = ">=12.3,<13" },
+    { name = "ruamel-yaml", specifier = ">=0.18" },
+]
 
 [package.metadata.requires-dev]
 dev = [

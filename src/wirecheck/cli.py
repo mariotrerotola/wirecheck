@@ -57,6 +57,9 @@ def main(argv: list[str] | None = None) -> int:
         help="strict mode: agent version to install in the container (default: the one installed here)",
     )
     r.add_argument("--json", action="store_true", help="print the summary as JSON")
+    r.add_argument(
+        "--quiet", action="store_true", help="print nothing after the run (for shell wrappers and the app)"
+    )
     r.add_argument("command", nargs=argparse.REMAINDER, help="-- then the command to run")
 
     s = sub.add_parser("show", help="show the summary of a session")
@@ -88,7 +91,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     e.add_argument("--json", action="store_true")
 
-    sub.add_parser("sessions", help="list sessions")
+    ss = sub.add_parser("sessions", help="list sessions")
+    ss.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
 
     if args.cmd == "run":
@@ -100,6 +104,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             session, rc, _, _ = launcher.run(cmd)
         out = summary.load(session.dir)
+        if args.quiet:
+            return rc
         print(file=sys.stderr)
         if args.json:
             _dump(summary.to_json(out))
@@ -124,12 +130,37 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "sessions":
+        from . import policy
+
         root = launcher.HOME / "sessions"
+        rows = []
         for sd in sorted(root.glob("*")) if root.exists() else []:
             if sd.is_dir():
-                sm = summary.load(sd)
-                n = len(sm.findings)
-                print(f"{sd.name}  {sm.mode:<6} {sm.tool:<28} {sm.requests:>4} requests  {n} findings")
+                sj = summary.to_json(summary.load(sd))
+                rows.append(
+                    {
+                        "id": sd.name,
+                        "mode": sj["mode"],
+                        "tool": sj["tool"],
+                        "started": sj["meta"].get("started"),
+                        "finished": (sd / "accounting.json").exists(),
+                        "updated": max(
+                            (f.stat().st_mtime for f in sd.iterdir() if f.is_file()), default=None
+                        ),
+                        "requests": sj["requests"],
+                        "findings": len(sj["findings"]),
+                        "warnings": len(policy.warnings(sj)),
+                        "bypass": len(sj["bypass"] or []),
+                    }
+                )
+        if args.json:
+            _dump(rows)
+        else:
+            for row in rows:
+                print(
+                    f"{row['id']}  {row['mode']:<6} {row['tool']:<28} {row['requests']:>4} requests  "
+                    f"{row['findings']} findings"
+                )
         return 0
 
     if args.cmd == "diff":
@@ -170,6 +201,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wrote {args.html} (redacted data only)", file=sys.stderr)
         return 0
 
+    if args.json:
+        from . import policy
+
+        data["warnings"] = policy.warnings(data)
     print(
         json.dumps(data, indent=2, ensure_ascii=False)
         if args.json

@@ -222,3 +222,54 @@ def test_strict_rejects_bad_agent_version() -> None:
 
     with pytest.raises(strict.StrictError):
         strict.ensure_image("tool", {"CODEX_VERSION": "1.0; rm"})
+
+
+def test_warnings_only_for_unexpected_destinations_and_secrets() -> None:
+    f = [
+        # what the developer asked for: their data to the model API -> no warning
+        {"rule": "file.sent", "destination": "api.anthropic.com /v1/messages", "severity": "medium"},
+        # their own name inside their own token to an MCP server -> the credential, no warning
+        {
+            "rule": "identity.git_name",
+            "destination": "api.mobbin.com /mcp",
+            "where": "credential",
+            "severity": "info",
+        },
+        # a file sent to a third-party MCP server -> warning
+        {"rule": "file.sent", "destination": "mcp.example.com /mcp", "where": "body", "severity": "high"},
+        # a secret to the vendor -> warning even though the host is first-party
+        {"rule": "secret.aws_key", "destination": "api.anthropic.com /v1/messages", "severity": "high"},
+    ]
+    w = policy.warnings(_data(findings=f))
+    assert [(x["rule"], x["destination"].split()[0]) for x in w] == [
+        ("file.sent", "mcp.example.com"),
+        ("secret.aws_key", "api.anthropic.com"),
+    ]
+    assert "not a" in w[0]["reason"] and w[1]["reason"] == "secret sent"
+    # unknown tool: no vendor list to judge by, so only secrets warn
+    assert [x["rule"] for x in policy.warnings(_data(tool="mystery 1.0", findings=f))] == ["secret.aws_key"]
+
+
+def test_cli_sessions_json_show_warnings_and_quiet_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(launcher, "HOME", tmp_path)
+    d = _fake_session(tmp_path, "20260101-000000-aaaa", "claude-cli/2.1.314")
+    assert cli.main(["sessions", "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert rows[0]["id"] == d.name and rows[0]["finished"] is False and rows[0]["warnings"] == 0
+    assert isinstance(rows[0]["updated"], float)
+    (d / "accounting.json").write_text("{}")
+    assert cli.main(["sessions", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["finished"] is True
+    assert cli.main(["show", "last", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["warnings"] == []
+
+    class S:
+        id = "x"
+        dir = d
+
+    monkeypatch.setattr(launcher, "run", lambda cmd: (S, 7, None, None))
+    assert cli.main(["run", "--quiet", "--", "true"]) == 7
+    captured = capsys.readouterr()
+    assert captured.out == "" and captured.err == ""

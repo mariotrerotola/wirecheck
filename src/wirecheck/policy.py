@@ -184,3 +184,30 @@ def render(verdicts: list[Verdict], manifest: Manifest, controls: list[str]) -> 
     lines.append(f"  {n} violation(s)" if n else "  no violations detected")
     lines.append("  sources: " + " · ".join(manifest.sources))
     return "\n".join(lines)
+
+
+def warnings(data: dict[str, Any], manifest: Manifest | None = None) -> list[dict[str, Any]]:
+    """Findings worth interrupting the developer for: data that left for somewhere unexpected.
+
+    A finding is a warning when it is not the credential the request authenticates with, and either
+    it is a secret (any destination) or it went to a host that is not the tool vendor's own.
+    Measured (docs/EVAL.md, alert rate): warning on every finding >= medium fires in 16 of 20 real
+    sessions; this rule in 0 of 5 fresh sessions and in 5 of 20 recorded before two classification fixes.
+    """
+    if manifest is None:
+        manifest = pick_manifest(str(data.get("tool", "")))
+    first_party = manifest.first_party if manifest else []
+    out: list[dict[str, Any]] = []
+    for f in data.get("findings") or []:
+        if f.get("where") == "credential":
+            continue
+        host = str(f.get("destination", "")).split(" ", 1)[0]
+        vendor = any(fnmatch.fnmatch(host, h) for h in first_party)
+        if str(f.get("rule", "")).startswith("secret."):
+            reason = "secret sent" + ("" if vendor else " to a third-party host")
+        elif manifest and not vendor:
+            reason = f"left for {host}, not a {manifest.tool} host"
+        else:
+            continue
+        out.append({**f, "reason": reason})
+    return out

@@ -103,3 +103,28 @@ Also added since run 2, as synthetic forms: files `nested-json` (a tool's output
 string), 2/2. This form was **not** observed in real traffic: it was added while chasing a Codex strict-mode
 miss whose actual cause was Codex's own sandbox refusing to run commands inside the container (no file was
 read; wirecheck's "none detected" was correct).
+
+## Warning rule: alert rate on real sessions (2026-12-12)
+
+Question: which findings should interrupt the developer? Data: all 20 recorded real sessions
+(quick + strict, Claude Code 2.1.314/2.1.346 and Codex 0.174/0.177, normal tasks, nothing planted).
+Prediction and rule written before computing: rule A fires in most sessions; rule B in none. A warning
+ships only with a rule that fires in ≤1 of these sessions and still fires on planted secrets.
+
+| Rule | Fires in |
+|---|---|
+| A: every finding with severity ≥ medium | 16 / 20 (account email, files, git name to the model API) |
+| B: a secret anywhere, or any finding at a non-vendor host | 8 / 20 as first computed |
+| B as shipped (`policy.warnings`, credentials excluded), same 20 old sessions | 5 / 20 |
+| B as shipped, 5 fresh sessions (claude -p ×3, codex exec ×2, MCP servers on) | **0 / 5** |
+
+All 8 B hits were inspected: the user's own name inside the user's own auth token to an MCP server
+they had connected (a credential: severity info since the fix that labels credential headers), and
+one of the agent's own environment variables sent to Datadog (skipped since the agents' own variables
+were excluded). Both sessions were recorded before those fixes. The exclusion was applied after
+seeing the data, although it matches fixes made earlier. An earlier draft of this note claimed 0/20
+for the shipped rule without computing it; computed, it is 5/20, and all 5 are sessions recorded
+before the fixes (their findings carry the old labels). The decision rule (≤1) was then checked on 5
+fresh sessions with the shipped code: 0/5. A planted synthetic GitHub token sent with
+`curl` to a third-party host fires the rule (`secret sent to a third-party host`). Limits: 20
+sessions, one machine, simple tasks. Implemented as `policy.warnings`.
