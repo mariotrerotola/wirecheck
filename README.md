@@ -35,9 +35,26 @@ wirecheck · claude-code 2.1.314 · quick mode · 62 requests · 6 hosts · 9.1s
 | `wirecheck check [session]` | Does the traffic match what the vendor's documentation declares? |
 | `wirecheck report [session] --html FILE` | A shareable, self-contained page (redacted data only) |
 | `wirecheck eval` | How well do the detectors work? (synthetic flows, measured recall) |
-| `wirecheck sessions` | List past runs |
+| `wirecheck sessions` | List past runs; `--json` for the app |
+| `wirecheck run --quiet -- <agent> …` | Same capture, nothing printed: for shell wrappers and the macOS app |
 
 Sessions are named by time; `last` and `last~1` work everywhere.
+
+**Warnings.** `show --json` lists `warnings`: findings worth interrupting you for. A finding is a
+warning when it is not the credential the request authenticates with, and it is either a secret (any
+destination) or your data going to a host that is not the agent vendor's. Your files and email going
+to the model API are what you asked for, so they are findings, not warnings. Warning on every
+finding ≥ medium would have fired in 16 of 20 real sessions; this rule fires in 0 of 5 fresh sessions
+(Claude Code and Codex, MCP servers on) and in 5 of the 20 older ones, all recorded before two
+classification fixes (docs/EVAL.md).
+
+## macOS app
+
+`macos/` holds a native SwiftUI app (macOS 14+) over the same engine: a window with every session
+(your data → destination, warnings, destinations by purpose, connections the proxy could not see), a
+menu bar summary, macOS notifications for new warnings, and a switch that runs `claude` / `codex`
+through wirecheck from your shell. It writes `~/.wirecheck/shell/wirecheck.sh` and never edits your
+shell profile; you add one `source` line. Build: `macos/build-app.sh` (see `macos/README.md`).
 
 ## What it reports
 
@@ -140,8 +157,9 @@ It cannot see what happens on the vendor's servers.
 ## Status
 
 Version 0.0.1. Tested on macOS (Docker Desktop for strict mode) with Claude Code 2.1.314 and Codex CLI
-0.177.1, both non-interactive (`claude -p`, `codex exec`), each in quick and strict mode. Not yet tested: interactive sessions (the terminal
-is handed to the agent), native Linux, Windows. `codex exec` waits for standard input when it is not a
+0.177.1, non-interactive (`claude -p`, `codex exec`) in quick and strict mode; Claude Code also interactive in
+quick mode (driven through a real terminal, 71 requests captured). Not yet tested: interactive Codex,
+interactive strict mode, native Linux, Windows. `codex exec` waits for standard input when it is not a
 terminal: pass `</dev/null` when scripting.
 
 ## Development
